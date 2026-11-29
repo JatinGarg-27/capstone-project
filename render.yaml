@@ -1,0 +1,77 @@
+# Render Blueprint: deploys Postgres + the three services from this repo.
+# Render dashboard → New → Blueprint → pick this repository. See "Deploying to Render"
+# in README.md for the step-by-step guide and the values you'll be asked to enter.
+#
+# Everything is on the free plan and in one region (the database's internal URL only
+# works for services in the same region). Free web services sleep when idle, and free
+# Postgres databases expire after a limited time; check Render's current limits.
+
+databases:
+  - name: tts-copilot-db
+    databaseName: tts_copilot
+    user: tts_copilot
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    ipAllowList: [] # no public access: only services on Render's private network
+
+services:
+  # Public API + the /demo page + /docs. Owns the database.
+  - type: web
+    name: tts-copilot-content
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./services/content_service
+    dockerfilePath: ./services/content_service/Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - services/content_service/**
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tts-copilot-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true # random JWT signing secret, never "change-me"
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "60"
+      - key: RUN_MIGRATIONS
+        value: "true" # start.sh runs `alembic upgrade head` before starting the server
+      # Public URLs of the other two services, e.g. https://tts-copilot-generation.onrender.com
+      # (no trailing slash). Render asks for these when you create the Blueprint.
+      - key: GENERATION_SERVICE_URL
+        sync: false
+      - key: TTS_SERVICE_URL
+        sync: false
+
+  # Wraps the Gemini API. Stateless. Holds the only copy of the Gemini key.
+  - type: web
+    name: tts-copilot-generation
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./services/generation_service
+    dockerfilePath: ./services/generation_service/Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - services/generation_service/**
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # Render asks for it; get one at https://aistudio.google.com/app/apikey
+
+  # Wraps gTTS. Stateless. Must be public: browsers load the MP3s from it directly.
+  # Its public URL comes from Render's RENDER_EXTERNAL_URL automatically.
+  - type: web
+    name: tts-copilot-tts
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./services/tts_service
+    dockerfilePath: ./services/tts_service/Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - services/tts_service/**

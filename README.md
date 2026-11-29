@@ -27,6 +27,35 @@ This starts Postgres, `generation-service` (:8001), `tts-service` (:8002), and `
 
 `http://localhost:8000/demo/` is a small interactive page — draft content with AI, edit it, pick a language, and hear it spoken back — for anyone who'd rather not use `/docs` directly. Auth is handled silently in the background.
 
+## Deploying to Render
+
+[`render.yaml`](render.yaml) is a Render Blueprint that creates everything in one go: a Postgres 16 database and the three services as Docker web services, all on the free plan in one region.
+
+1. Push this repository to GitHub.
+2. In the Render dashboard: **New → Blueprint**, then pick this repository. Render reads `render.yaml` and asks for three values:
+   - `GEMINI_API_KEY`: your free key from [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey).
+   - `GENERATION_SERVICE_URL`: `https://tts-copilot-generation.onrender.com`
+   - `TTS_SERVICE_URL`: `https://tts-copilot-tts.onrender.com`
+
+   Those two URLs assume Render gives each service its own name as the subdomain. If a name is already taken, Render adds a suffix. Once the services exist, check the real URLs on their dashboard pages and update both values on the content service if they differ (no trailing slash).
+3. Wait for the first deploy. The content service applies the Alembic migrations itself on start (`RUN_MIGRATIONS=true` → `start.sh`), and `SECRET_KEY` is generated randomly by Render.
+4. Open `https://tts-copilot-content.onrender.com/demo/` for the demo page and `/docs` for the API.
+
+What the Blueprint takes care of:
+
+- **Ports:** each container listens on Render's `PORT` (and falls back to 8000/8001/8002 locally, so `docker compose` is unchanged).
+- **Database URL:** Render's `postgresql://` connection string is normalized to the installed psycopg2 driver.
+- **Audio URLs:** the TTS service builds MP3 links from `RENDER_EXTERNAL_URL`, its public https address, so browsers can play them. An explicit `PUBLIC_BASE_URL` still wins.
+- **Secrets:** a `.dockerignore` in each service keeps local `.env` files out of the images. The Gemini key only exists on the generation service.
+
+Things to know about the free plan:
+
+- **Cold starts:** free services sleep when idle. The first request after a pause can take a minute or more, because the content service and then the service it calls may both need to wake up.
+- **Audio files are temporary:** MP3s are written to the TTS container's disk, which is wiped on every restart or redeploy. Old audio links stop working; generate the speech again. Durable storage (S3/GCS) would fix this.
+- **Free Postgres expires:** Render's free databases are deleted after a limited period. Check Render's current limits, or upgrade the database plan to keep data.
+- **No rate limiting yet:** anyone with the demo link can trigger Gemini calls on your key. Keep an eye on usage, or add a limit before sharing the link widely.
+- **Migrations on start** are fine with one instance. If you scale the content service to several instances, run `alembic upgrade head` as a separate step instead, so the instances don't race each other.
+
 ## Performance
 
 `contents.owner_id`, `generation_history.content_id`, and `audio_assets.content_id` are foreign keys — Postgres indexes primary keys automatically, but not foreign keys, so all three were unindexed. Added indexes via an Alembic migration ([`0002_add_foreign_key_indexes.py`](services/content_service/alembic/versions/0002_add_foreign_key_indexes.py)) and measured the real effect with `EXPLAIN ANALYZE` against 100,000 seeded rows in a live Postgres instance — not estimated.

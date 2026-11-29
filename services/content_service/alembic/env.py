@@ -8,7 +8,9 @@ from app.db.base import Base
 from app.models import *  # noqa: F401,F403  — register all models on Base.metadata
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# Escape "%" because Alembic's config parser treats it as interpolation syntax,
+# and URL-encoded passwords can contain it.
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

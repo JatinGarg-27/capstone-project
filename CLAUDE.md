@@ -37,4 +37,5 @@ services/
     app/{main,config}
     tests/
 docker-compose.yml   # db + all three services
+render.yaml          # Render Blueprint: free Postgres + the three services (see README)
 ```
