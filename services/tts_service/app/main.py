@@ -64,9 +64,15 @@ def _call_gtts(text: str, language: str) -> bytes:
         tts.write_to_fp(buf)
         return buf.getvalue()
     except gTTSError as exc:
-        raise HTTPException(status_code=502, detail=f"TTS provider error: {exc}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Text-to-speech failed: the request to Google's TTS service didn't succeed. Please try again. ({exc})",
+        ) from exc
     except Exception as exc:  # network errors etc. from the underlying HTTP call
-        raise HTTPException(status_code=502, detail=f"TTS provider unreachable: {exc}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Text-to-speech failed: couldn't reach Google's TTS service. Please try again. ({exc})",
+        ) from exc
 
 
 @app.post("/synthesize", response_model=SynthesizeOut)

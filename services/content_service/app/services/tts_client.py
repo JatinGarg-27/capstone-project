@@ -14,7 +14,12 @@ def _handle_error_response(response: httpx.Response, language: str) -> None:
     if response.status_code == 400:
         raise UnsupportedLanguageError(response.json().get("detail", f"Unsupported language: {language}"))
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"tts-service error: {response.text}")
+        # Pass on tts-service's readable "detail" message instead of its raw JSON body.
+        try:
+            message = response.json().get("detail") or response.text
+        except (ValueError, AttributeError):
+            message = response.text
+        raise HTTPException(status_code=502, detail=f"tts-service error: {message}")
 
 
 class TTSClient:

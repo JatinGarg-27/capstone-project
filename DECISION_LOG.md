@@ -1650,3 +1650,122 @@ database from the dashboard.
 > The previous setup only worked through local docker compose: hardcoded ports, manual migrations, a localhost audio URL, a database-URL scheme mismatch, and a risk of baking `.env` into images.  
 > The new setup adds a Render Blueprint and makes each container configurable through environment variables that Render provides, while keeping every local default unchanged.  
 > This was preferred over a single-VM compose deploy (not what was asked, more to manage) and private networking or pre-deploy commands (not available on the free plan). It was verified with real containers built from the real Dockerfiles. Speech synthesis itself and the actual Render deploy could not be verified from this sandbox, and that is recorded above rather than claimed.
+
+---
+
+## DECISION-011 — Correct outdated provider text on the demo page; clearer text-to-speech error messages
+
+**Date:** 2026-11-29  
+**Status:** Accepted  
+**Type:** Bug fix / Documentation
+
+### 1. Trigger
+
+User noticed the live demo page still named OpenAI and ElevenLabs, although the project uses Google Gemini and gTTS (DECISION-007), and asked for a provider audit, minimal fixes, and real tests in all six languages.
+
+### 2. Problem
+
+Inspection (code, requirements, docker-compose, `.env.example` files, render.yaml, README, demo page, tests) found:
+
+- The services already call the right providers: generation-service calls the Gemini REST API with `httpx` (no SDK), with the key read only from `GEMINI_API_KEY`; tts-service calls gTTS (`gTTS==2.5.4` already in requirements) for `de, fr, es, ta, te, kn`.
+- No OpenAI/ElevenLabs packages or environment variables remain anywhere, so there was nothing to remove.
+- No secrets in tracked files or in any commit of the git history, and no `.env` file was ever committed.
+- Outdated text only in `static/index.html`: the footer named "OpenAI" and "ElevenLabs", and Telugu/Kannada were labelled "(limited provider support)", an ElevenLabs-era limitation.
+- gTTS failures were caught (502), but content-service forwarded tts-service's raw JSON body, so users saw nested JSON such as `tts-service error: {"detail":"TTS provider error: Failed to connect..."}`.
+
+### 3. Previous Implementation
+
+- `index.html:110-111`: `Telugu (limited provider support)`, `Kannada (limited provider support)`.
+- `index.html:122`: `generation-service (OpenAI) and tts-service (ElevenLabs)`.
+- `tts_service/app/main.py`: `TTS provider error: {exc}` / `TTS provider unreachable: {exc}`.
+- `content_service/app/services/tts_client.py`: `detail=f"tts-service error: {response.text}"`.
+
+### 4. Decision
+
+- Footer now names Google Gemini and gTTS.
+- Removed "(limited provider support)" from Telugu and Kannada, **only after** both passed the real end-to-end audio test below.
+- tts-service error messages now say in plain words that text-to-speech failed and to try again, keeping the original reason in brackets.
+- content-service passes on tts-service's `detail` text instead of its raw JSON body (falling back to the raw text if the body isn't a JSON object).
+- README needed no change (it already describes Gemini and gTTS). No dependencies or variables removed (none were unused).
+
+### 5. Why This Decision?
+
+- The demo is the public face of the project. Naming the wrong providers contradicts the code and the resume.
+- The language labels were a claim about provider support. They were removed on the basis of a measured test, not assumed.
+- Error text is shown to end users on the demo page, so it should be readable.
+
+### 6. Alternatives Considered
+
+#### Alternative A
+
+**Approach:**  
+Also add retries for Gemini/gTTS failures, or a version-history panel on the demo page.
+
+**Why rejected:**  
+New features, out of scope. The user asked for minimal changes only.
+
+### 7. Files Modified
+
+| File | Change | Reason |
+|---|---|---|
+| `services/content_service/static/index.html` | Footer providers; Telugu/Kannada labels | Outdated provider text |
+| `services/tts_service/app/main.py` | Plain-English gTTS error messages | Clear errors |
+| `services/content_service/app/services/tts_client.py` | Forward `detail` instead of raw body | Clear errors |
+
+### 8. Dependencies / Configuration
+
+```text
+Added: (none)
+Removed: (none — no unused OpenAI/ElevenLabs packages or variables existed)
+Environment variables: (none)
+Network: a personal cloud environment "multilingual-project" was created
+for this session, allowing translate.google.com so gTTS could be tested
+for real. This is development tooling, not part of the app's deployment.
+```
+
+### 9. Result
+
+```text
+Unit tests: content_service 5 passed, generation_service 5 passed,
+tts_service 8 passed. ruff: clean on changed files.
+
+End-to-end, real gTTS (Docker: Postgres + all three services, request
+through content-service POST /api/v1/content/{id}/speech, MP3 fetched
+from the returned URL, checked with ffprobe), final images:
+  de PASS 2.76s | fr PASS 2.62s | es PASS 2.23s
+  ta PASS 3.72s | te PASS 4.13s | kn PASS 3.53s
+  (each: speech 201, fetch 200, valid mp3)
+
+Errors:
+  unsupported language "hi" -> 400 {"detail":"Unsupported language: hi"}
+  gTTS unable to reach Google (forced with a dead proxy) -> 502
+  "tts-service error: Text-to-speech failed: the request to Google's TTS
+  service didn't succeed. Please try again. (Failed to connect. ...)"
+
+Demo page as served by the rebuilt container: footer names Google Gemini
+and gTTS; Telugu and Kannada have no qualifier.
+
+AI drafting: NOT tested with real Gemini here (no key in this sandbox);
+only stub mode was exercised (version 1 created). The user confirmed
+real drafting works on the live Render deployment.
+
+Status: PASS for everything run; real Gemini drafting not run here.
+```
+
+### 10. Trade-offs / Risks
+
+- gTTS uses Google Translate's unofficial TTS endpoint, so it can fail or be rate-limited without notice. The clearer error message makes that visible but doesn't prevent it.
+- The error message still includes gTTS's own reason in brackets, which is useful for debugging but slightly technical for end users.
+
+### 11. Rollback
+
+```text
+Revert the commit that adds this entry. No schema, dependency or
+configuration changes are involved.
+```
+
+### 12. AI Reasoning Summary
+
+> The AI made this change because the live demo named providers the project no longer uses, and gTTS errors reached users as raw nested JSON.  
+> Inspection showed the code itself was already correct, so the change is limited to the demo text and two error-message lines.  
+> The Telugu/Kannada labels were removed only after real audio generation passed in all six languages; real Gemini drafting could not be tested in this sandbox and is recorded as not run.
